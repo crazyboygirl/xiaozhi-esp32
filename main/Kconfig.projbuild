@@ -208,6 +208,9 @@ choice BOARD_TYPE
     config BOARD_TYPE_ELECTRON_BOT
         bool "ElectronBot"
         depends on IDF_TARGET_ESP32S3
+    config BOARD_TYPE_N16R8_4WD_CAR
+        bool "ESP32-S3 N16R8 4WD Car (四驱小车 INMP441+MAX98357A+MOTOR_4CH)"
+        depends on IDF_TARGET_ESP32S3
     config BOARD_TYPE_ESP32_P4_FUNCTION_EV_BOARD
         bool "Espressif ESP32-P4/P4X-Function-EV-Board"
         depends on IDF_TARGET_ESP32P4
@@ -336,9 +339,6 @@ choice BOARD_TYPE
         depends on IDF_TARGET_ESP32S3
     config BOARD_TYPE_LILYGO_T_DISPLAY_S3_PRO_MVSRLORA_NO_BATTERY
         bool "LILYGO T-Display-S3-Pro MVSR LoRa (No Battery)"
-        depends on IDF_TARGET_ESP32S3
-    config BOARD_TYPE_N16R8_4WD_CAR
-        bool "ESP32-S3 N16R8 四驱小车 (INMP441+MAX98357A+MOTOR_4CH)"
         depends on IDF_TARGET_ESP32S3
     config BOARD_TYPE_M5STACK_ATOM_ECHOS3R
         bool "M5Stack AtomEchoS3R"
