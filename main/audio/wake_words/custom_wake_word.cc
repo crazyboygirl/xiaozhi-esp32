@@ -34,6 +34,11 @@ CustomWakeWord::CustomWakeWord()
 }
 
 CustomWakeWord::~CustomWakeWord() {
+    if (thresh_poll_timer_ != nullptr) {
+        esp_timer_stop(thresh_poll_timer_);
+        esp_timer_delete(thresh_poll_timer_);
+        thresh_poll_timer_ = nullptr;
+    }
     if (multinet_model_data_ != nullptr && multinet_ != nullptr) {
         multinet_->destroy(multinet_model_data_);
         multinet_model_data_ = nullptr;
@@ -139,6 +144,24 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
     multinet_->set_det_threshold(multinet_model_data_, threshold_);
     // 若配网页改过唤醒阈值（NVS "wake"/"thresh" 与 "strict_thresh"），启动时即覆盖上面的默认值
     RefreshThresholds(true);
+    // 配网页保存后无需重启：用 esp_timer 定时任务（内部 RAM 栈）每 2 秒轮询 NVS。
+    // 注意不能在音频处理任务(FeedSamples)里读 NVS：该任务栈在 PSRAM，读 flash 前关 cache 会触发
+    // assert(esp_task_stack_is_sane_cache_disabled) → 启动后立刻重启。
+    if (thresh_poll_timer_ == nullptr) {
+        esp_timer_create_args_t args = {};
+        args.callback = [](void* arg) {
+            static_cast<CustomWakeWord*>(arg)->RefreshThresholds(false);
+        };
+        args.arg = this;
+        args.dispatch_method = ESP_TIMER_TASK;
+        args.name = "wake_thresh";
+        if (esp_timer_create(&args, &thresh_poll_timer_) == ESP_OK) {
+            esp_timer_start_periodic(thresh_poll_timer_, 2000000);
+        } else {
+            thresh_poll_timer_ = nullptr;
+            ESP_LOGW(TAG, "Failed to create wake threshold poll timer");
+        }
+    }
     input_buffer_.reserve(multinet_->get_samp_chunksize(multinet_model_data_));
 
     // 追加额外唤醒词（主唤醒词来自 Kconfig 或资源包 index.json，这里补内置的第二个）
@@ -203,7 +226,7 @@ void CustomWakeWord::RefreshThresholds(bool force) {
         return;
     }
     int64_t now = esp_timer_get_time();
-    if (!force && now - last_thresh_poll_us_ < 2000000) {
+    if (!force && now - last_thresh_poll_us_ < 1500000) {
         return;
     }
     last_thresh_poll_us_ = now;
@@ -217,13 +240,16 @@ void CustomWakeWord::RefreshThresholds(bool force) {
     if (!force && new_normal == normal_thresh_ && new_strict == strict_thresh_) {
         return;
     }
-    normal_thresh_ = new_normal;
-    strict_thresh_ = new_strict;
-    threshold_ = normal_thresh_;  // 兼容其它可能读取 threshold_ 的逻辑
-    ESP_LOGI(TAG, "Wake thresholds: normal %.2f (NVS %s), strict %.2f (NVS %s)",
-             normal_thresh_, valid_t ? "set" : "default",
-             strict_thresh_, valid_st ? "set" : "default");
-    ApplyThreshold(strict_mode_ ? "speaking/strict" : "normal");
+    {
+        std::lock_guard<std::mutex> lock(input_buffer_mutex_);
+        normal_thresh_ = new_normal;
+        strict_thresh_ = new_strict;
+        threshold_ = normal_thresh_;  // 兼容其它可能读取 threshold_ 的逻辑
+        ESP_LOGI(TAG, "Wake thresholds: normal %.2f (NVS %s), strict %.2f (NVS %s)",
+                 normal_thresh_, valid_t ? "set" : "default",
+                 strict_thresh_, valid_st ? "set" : "default");
+        ApplyThreshold(strict_mode_ ? "speaking/strict" : "normal");
+    }
 }
 
 void CustomWakeWord::SetStrictMode(bool strict) {
@@ -264,9 +290,6 @@ void CustomWakeWord::FeedSamples(const int16_t* data, size_t samples, bool mono)
     if (!running_) {
         return;
     }
-    // 配网页保存后无需重启：每 2 秒检查一次唤醒阈值是否变化
-    RefreshThresholds(false);
-
     // If input channels is 2, we need to fetch the left channel data
     if (!mono && codec_->input_channels() > 1) {
         for (size_t i = 0; i < samples; i += codec_->input_channels()) {

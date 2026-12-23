@@ -5,6 +5,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <esp_mn_iface.h>
+#include <esp_timer.h>
 #include <esp_mn_models.h>
 #include <model_path.h>
 
@@ -86,6 +87,7 @@ private:
     float normal_thresh_ = WAKE_DEFAULT_THRESH;          // 当前生效的平时唤醒阈值
     float strict_thresh_ = WAKE_DEFAULT_STRICT_THRESH;   // 当前生效的说话期间唤醒阈值
     int64_t last_thresh_poll_us_ = 0;     // 上次轮询 NVS 的时间（us）
+    esp_timer_handle_t thresh_poll_timer_ = nullptr;  // 定时轮询 NVS 的定时器（在 esp_timer 任务里读 flash，不能在音频任务里读）
 };
 
 #endif
